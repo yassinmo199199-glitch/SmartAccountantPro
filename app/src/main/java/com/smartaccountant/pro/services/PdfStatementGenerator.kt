@@ -13,6 +13,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.util.Base64
 import com.smartaccountant.pro.core.utils.ArabicTafqeet
 import com.smartaccountant.pro.core.config.AppConfig
 import com.smartaccountant.pro.core.utils.CurrencyFormatter
@@ -313,7 +314,7 @@ class PdfStatementGenerator(private val context: Context) {
             )
         }
 
-        loadVoucherAttachment(voucher.attachmentUrl)?.let { bitmap ->
+        runCatching { loadVoucherAttachment(voucher.attachmentUrl) }.getOrNull()?.let { bitmap ->
             val maxWidth = contentWidth.toFloat()
             val maxHeight = 180f
             val scale = minOf(maxWidth / bitmap.width, maxHeight / bitmap.height, 1f)
@@ -836,9 +837,17 @@ class PdfStatementGenerator(private val context: Context) {
 
     private fun loadVoucherAttachment(attachmentUrl: String): android.graphics.Bitmap? {
         if (attachmentUrl.isBlank()) return null
+        if (attachmentUrl.startsWith("data:")) {
+            val bytes = try {
+                Base64.decode(attachmentUrl.substringAfter(',', ""), Base64.DEFAULT)
+            } catch (e: IllegalArgumentException) {
+                return null
+            }
+            if (bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_SIZE_BYTES.toInt()) return null
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
         val imageFile = if (!attachmentUrl.startsWith("https://")) {
-            File(attachmentUrl).takeIf { it.isFile }
-                ?: throw IllegalStateException("تعذر العثور على صورة مرفق السند")
+            File(attachmentUrl).takeIf { it.isFile } ?: return null
         } else {
             val uri = Uri.parse(attachmentUrl)
             val allowedHosts = setOfNotNull(

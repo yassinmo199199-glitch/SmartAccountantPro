@@ -10,9 +10,12 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.smartaccountant.pro.core.session.SessionStore
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 class FirestoreSyncService(
-    private val context: Context,
+    val context: Context,
     val authService: FirebaseAuthService
 ) {
     private val gson = Gson()
@@ -64,18 +67,99 @@ class FirestoreSyncService(
             val json = gson.toJson(item)
             val mapType = object : TypeToken<Map<String, Any?>>() {}.type
             val map: Map<String, Any?> = gson.fromJson(json, mapType)
-            db.collection("companies")
-                .document(cid)
-                .collection(collection)
-                .document(docId)
-                .set(map, SetOptions.merge())
-                .await()
-            true
+            val written = withTimeoutOrNull(20_000L) {
+                db.collection("companies")
+                    .document(cid)
+                    .collection(collection)
+                    .document(docId)
+                    .set(map, SetOptions.merge())
+                    .await()
+                true
+            }
+            written == true
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "pushDocument $collection/$docId failed: ${e.message}", e)
             // فشل سجل واحد لا يوقف مزامنة بقية السجلات — سيُعاد تلقائياً بعد 10 ثوانٍ
             false
         }
+    }
+
+    /** إعادة تدوير تيارات Firestore عند تعليق الكتابة بعد انقطاع شبكة — دون قتل المستمعين المسجلين */
+    suspend fun recycleNetworkStreams() {
+        val fs = try {
+            FirebaseFirestore.getInstance()
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            withTimeoutOrNull(10_000L) { fs.disableNetwork().await() }
+        } catch (_: Exception) {
+        }
+        try {
+            withTimeoutOrNull(15_000L) { fs.enableNetwork().await() }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** دفع دفعي عبر WriteBatch — أسرع بكثير للمزامنة الجماعية، مع تحديث فوري بعد كل دفعة ناجحة */
+    suspend fun pushDocumentsBatch(
+        companyId: String,
+        collection: String,
+        items: List<Pair<String, Any>>,
+        onChunkSynced: suspend (List<String>) -> Unit = {}
+    ): Set<String> {
+        if (items.isEmpty()) return emptySet()
+        val cid = resolveCompanyId(companyId) ?: return emptySet()
+        ensureAnonymousAuthOrNull() ?: return emptySet()
+        val db = firestoreOrNull() ?: return emptySet()
+        val coll = db.collection("companies").document(cid).collection(collection)
+        val succeeded = mutableSetOf<String>()
+        items.chunked(100).forEach { chunk ->
+            if (!currentCoroutineContext().isActive) return@forEach
+            var batchOk = false
+            var batchTimedOut = false
+            try {
+                val batch = db.batch()
+                chunk.forEach { (docId, item) ->
+                    val json = gson.toJson(item)
+                    val mapType = object : TypeToken<Map<String, Any?>>() {}.type
+                    val map: Map<String, Any?> = gson.fromJson(json, mapType)
+                    batch.set(coll.document(docId), map, SetOptions.merge())
+                }
+                val committed = withTimeoutOrNull(20_000L) { batch.commit().await() }
+                if (committed != null) batchOk = true else batchTimedOut = true
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "batch $collection failed: ${e.message}", e)
+            }
+            if (batchOk) {
+                chunk.forEach { succeeded.add(it.first) }
+                onChunkSynced(chunk.map { it.first })
+            } else if (batchTimedOut) {
+                // تيار Firestore عالق بعد انقطاع شبكة: أعد تدويره وتابع للدفعة التالية بدل طحن البديل الفردي البطيء
+                Log.w(TAG, "batch $collection timed out; recycling streams, chunk deferred")
+                recycleNetworkStreams()
+            } else {
+                var consecutiveFailures = 0
+                val chunkSuccesses = mutableListOf<String>()
+                for ((docId, item) in chunk) {
+                    if (!currentCoroutineContext().isActive) break
+                    if (pushDocument(companyId, collection, docId, item)) {
+                        succeeded.add(docId)
+                        chunkSuccesses.add(docId)
+                        consecutiveFailures = 0
+                    } else {
+                        consecutiveFailures++
+                        if (consecutiveFailures >= 10) break
+                    }
+                }
+                if (chunkSuccesses.isNotEmpty()) onChunkSynced(chunkSuccesses)
+            }
+        }
+        return succeeded
     }
 
     /** جلب مستند واحد من مجموعة فرعية companies/{companyId}/{collection}/{docId} */
@@ -386,7 +470,7 @@ class FirestoreSyncService(
         val cid = resolveCompanyId(companyId) ?: return null
         ensureAnonymousAuthOrNull() ?: return null
         val db = try {
-            FirebaseFirestore.getInstance()
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
         } catch (_: Exception) {
             return null
         }
@@ -408,7 +492,6 @@ class FirestoreSyncService(
                         null
                     }
                 }
-                // تمرير القائمة دائماً حتى لو كانت فارغة أو تحتوي على سجلات محذوفة ناعماً
                 onItemsChanged(items)
             }
     }

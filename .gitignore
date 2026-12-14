@@ -11,6 +11,8 @@
 .cxx
 *.apk
 *.aab
+*.keystore
+*.jks
 *.log
 hs_err_pid*
 replay_pid*

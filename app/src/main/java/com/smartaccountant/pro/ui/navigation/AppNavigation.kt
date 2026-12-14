@@ -164,9 +164,9 @@ fun AppNavigation(
                             icon = { Icon(item.icon, contentDescription = item.label) },
                             label = { Text(item.label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = TopBarDark,
-                                indicatorColor = ActionOrange,
+                                selectedIconColor = MaterialTheme.colorScheme.onTertiary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.tertiary,
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -344,8 +344,23 @@ fun AppNavigation(
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onNavigateToGeneralJournal = { navController.navigate(Screen.GeneralJournal.route) },
                 onNavigateToCostCenters = { navController.navigate(Screen.CostCenters.route) },
-                onNavigateToGlobalSearch = { navController.navigate(Screen.GlobalSearch.route) }
+                onNavigateToInventory = { navController.navigate(Screen.Inventory.route) },
+                onNavigateToCashBoxes = { navController.navigate(Screen.CashBoxesAndCurrencies.route) },
+                onNavigateToRemittances = { navController.navigate(Screen.Remittances.route) },
+                onNavigateToPos = { navController.navigate(Screen.Pos.route) },
+                onNavigateToDeleted = { navController.navigate(Screen.DeletedItems.route) },
+                onNavigateToSyncCenter = { navController.navigate(Screen.SyncCenter.route) },
+                onNavigateToBankReconciliation = { navController.navigate(Screen.BankReconciliation.route) }
             )
+        }
+        composable(Screen.BankReconciliation.route) {
+            BankReconciliationScreen(mainViewModel = mainViewModel, onBack = { navController.popBackStack() })
+        }
+        composable(Screen.DeletedItems.route) {
+            DeletedItemsScreen(mainViewModel = mainViewModel, onBack = { navController.popBackStack() })
+        }
+        composable(Screen.SyncCenter.route) {
+            SyncCenterScreen(mainViewModel = mainViewModel, onBack = { navController.popBackStack() })
         }
     }
     }

@@ -36,8 +36,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class SyncUiState(
@@ -71,6 +74,10 @@ class SyncEngine(
     private var cloudReachable = true
     private var autoSyncJob: Job? = null
     private var autoSyncCompanyId: String? = null
+    private val syncMutex = Mutex()
+
+    @Volatile
+    private var syncPaused = false
 
     private val _syncState = MutableStateFlow(SyncUiState())
     val syncState: StateFlow<SyncUiState> = _syncState.asStateFlow()
@@ -371,7 +378,18 @@ class SyncEngine(
                     items.forEach { r ->
                         val l = db.voucherDao().getVoucherById(r.id)
                         when (ConflictResolver.decide(l?.syncStatus, l?.updatedAt, r.updatedAt)) {
-                            MergeDecision.ACCEPT_REMOTE -> db.voucherDao().upsertVoucher(r.copy(syncStatus = SyncStatus.SYNCED, conflictJson = null))
+                            MergeDecision.ACCEPT_REMOTE -> {
+                                var finalVoucher = r
+                                if (!r.imageData.isNullOrBlank()) {
+                                    val fileName = "IMG_B64_${r.imageData.hashCode()}_${r.lastModifiedAt.hashCode()}.jpg"
+                                    val savedFile = cloudMediaStorage.decodeBase64ToFile(r.imageData!!, fileName)
+                                    if (savedFile != null) {
+                                        finalVoucher = r.copy(attachmentUrl = savedFile.absolutePath)
+                                        finalVoucher.imageData = null 
+                                    }
+                                }
+                                db.voucherDao().upsertVoucher(finalVoucher.copy(syncStatus = SyncStatus.SYNCED, conflictJson = null))
+                            }
                             MergeDecision.FLAG_CONFLICT -> l?.let {
                                 db.voucherDao().upsertVoucher(it.copy(syncStatus = SyncStatus.CONFLICT, conflictJson = gson.toJson(r)))
                             }
@@ -416,7 +434,18 @@ class SyncEngine(
                     items.forEach { r ->
                         val l = db.invoiceDao().getInvoiceById(r.id)
                         when (ConflictResolver.decide(l?.syncStatus, l?.updatedAt, r.updatedAt)) {
-                            MergeDecision.ACCEPT_REMOTE -> db.invoiceDao().upsertInvoice(r.copy(syncStatus = SyncStatus.SYNCED, conflictJson = null))
+                            MergeDecision.ACCEPT_REMOTE -> {
+                                var finalInvoice = r
+                                if (!r.imageData.isNullOrBlank()) {
+                                    val fileName = "IMG_B64_${r.imageData.hashCode()}_${r.lastModifiedAt.hashCode()}.jpg"
+                                    val savedFile = cloudMediaStorage.decodeBase64ToFile(r.imageData!!, fileName)
+                                    if (savedFile != null) {
+                                        finalInvoice = r.copy(attachmentUrl = savedFile.absolutePath)
+                                        finalInvoice.imageData = null
+                                    }
+                                }
+                                db.invoiceDao().upsertInvoice(finalInvoice.copy(syncStatus = SyncStatus.SYNCED, conflictJson = null))
+                            }
                             MergeDecision.FLAG_CONFLICT -> l?.let {
                                 db.invoiceDao().upsertInvoice(it.copy(syncStatus = SyncStatus.CONFLICT, conflictJson = gson.toJson(r)))
                             }
@@ -610,7 +639,12 @@ class SyncEngine(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 hasNetwork = true
+                cloudReachable = true
                 updateOnlineState("متصل بالسحابة — مزامنة فورية بين الأجهزة")
+                val cid = autoSyncCompanyId
+                if (cid != null && listenersActive) {
+                    scope.launch { syncPendingNow(cid) }
+                }
             }
             override fun onLost(network: Network) {
                 hasNetwork = false
@@ -677,7 +711,39 @@ class SyncEngine(
         )
     }
 
-    suspend fun syncPendingNow(companyId: String): Boolean {
+    private var activeSyncJob: Job? = null
+
+    suspend fun syncPendingNow(companyId: String, force: Boolean = false): Boolean {
+        if (syncPaused && !force) return false
+        if (force) syncPaused = false
+        if (!syncMutex.tryLock()) return false
+        val job = scope.async {
+            withTimeoutOrNull(600_000L) { syncPendingNowLocked(companyId) } ?: false
+        }
+        activeSyncJob = job
+        return try {
+            job.await()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            false
+        } catch (e: Exception) {
+            false
+        } finally {
+            activeSyncJob = null
+            _syncState.value = _syncState.value.copy(isSyncing = false)
+            syncMutex.unlock()
+        }
+    }
+
+    fun stopCurrentSync() {
+        syncPaused = true
+        activeSyncJob?.cancel()
+        _syncState.value = _syncState.value.copy(
+            isSyncing = false,
+            statusMessage = "تم إيقاف المزامنة الحالية — اضغط «مزامنة يدوية شاملة الآن» للاستئناف"
+        )
+    }
+
+    private suspend fun syncPendingNowLocked(companyId: String): Boolean {
         val pendingUsers = db.userSyncDao().getPendingUsers(companyId)
         val pendingCurrencies = db.financeDao().getPendingCurrencies(companyId)
         val pendingBoxes = db.financeDao().getPendingCashBoxes(companyId)
@@ -787,15 +853,44 @@ class SyncEngine(
                     db.voucherDao().upsertVoucher(voucherToSync.copy(syncStatus = SyncStatus.SYNCED))
                 } else pushFailed = true
             }
-            pendingProducts.filter { it.syncStatus != SyncStatus.CONFLICT }.forEach { p ->
-                if (remote.pushDocument(companyId, "products", p.id, p.copy(syncStatus = SyncStatus.SYNCED))) {
-                    db.inventoryDao().upsertProduct(p.copy(syncStatus = SyncStatus.SYNCED))
-                } else pushFailed = true
+            val productsToSync = pendingProducts.filter { it.syncStatus != SyncStatus.CONFLICT }.map { p ->
+                var productToSync = p.copy(syncStatus = SyncStatus.SYNCED)
+                if (p.imageUrl.isNotBlank() && !p.imageUrl.startsWith("http")) {
+                    val file = File(p.imageUrl)
+                    if (file.exists() && file.isFile) {
+                        val b64 = cloudMediaStorage.compressImageToBase64(file)
+                        if (b64.isNotBlank()) {
+                            productToSync.imageData = b64
+                            productToSync.lastModifiedAt = System.currentTimeMillis().toString()
+                        }
+                    }
+                }
+                productToSync
             }
-            pendingMovements.forEach { m ->
-                if (remote.pushDocument(companyId, "stock_movements", m.id, m.copy(syncStatus = SyncStatus.SYNCED))) {
-                    db.inventoryDao().upsertStockMovement(m.copy(syncStatus = SyncStatus.SYNCED))
-                } else pushFailed = true
+            if (productsToSync.isNotEmpty()) {
+                val productsById = productsToSync.associateBy { it.id }
+                val syncedProductIds = remote.pushDocumentsBatch(
+                    companyId, "products", productsToSync.map { it.id to it as Any }
+                ) { chunkIds ->
+                    val chunkProducts = chunkIds.mapNotNull { productsById[it] }
+                    if (chunkProducts.isNotEmpty()) db.inventoryDao().upsertProducts(chunkProducts)
+                }
+                val syncedProducts = syncedProductIds.mapNotNull { productsById[it] }
+                if (syncedProducts.isNotEmpty()) db.inventoryDao().upsertProducts(syncedProducts)
+                if (syncedProductIds.size < productsToSync.size) pushFailed = true
+            }
+            if (pendingMovements.isNotEmpty()) {
+                val syncedMovementItems = pendingMovements.map { it.copy(syncStatus = SyncStatus.SYNCED) }
+                val movementsById = syncedMovementItems.associateBy { it.id }
+                val syncedMovementIds = remote.pushDocumentsBatch(
+                    companyId, "stock_movements", syncedMovementItems.map { it.id to it as Any }
+                ) { chunkIds ->
+                    val chunkMovements = chunkIds.mapNotNull { movementsById[it] }
+                    if (chunkMovements.isNotEmpty()) db.inventoryDao().upsertStockMovements(chunkMovements)
+                }
+                val syncedMovements = syncedMovementIds.mapNotNull { movementsById[it] }
+                if (syncedMovements.isNotEmpty()) db.inventoryDao().upsertStockMovements(syncedMovements)
+                if (syncedMovementIds.size < syncedMovementItems.size) pushFailed = true
             }
             pendingInvoices.filter { it.syncStatus != SyncStatus.CONFLICT }.forEach { inv ->
                 var invoiceToSync = inv
@@ -849,6 +944,8 @@ class SyncEngine(
                 else "متزامن بالكامل مع السحابة (13 مجموعة)"
             )
             return !pushFailed
+        } catch (error: kotlin.coroutines.cancellation.CancellationException) {
+            throw error
         } catch (error: Exception) {
             _syncState.value = _syncState.value.copy(
                 isSyncing = false,

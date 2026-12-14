@@ -8,13 +8,13 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 object MessagingShareService {
-    fun openPdf(context: Context, file: File) {
+    fun openPdf(context: Context, file: File, title: String = "عرض المستند") {
         val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/pdf")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "عرض الفاتورة").apply {
+        context.startActivity(Intent.createChooser(intent, title).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
     }

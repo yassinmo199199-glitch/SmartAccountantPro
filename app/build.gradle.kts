@@ -6,6 +6,21 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+val localSigningProps = mutableMapOf<String, String>()
+val localPropsFile = file("../local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.readLines().forEach { line ->
+        val trimmed = line.trim()
+        if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+            val idx = trimmed.indexOf('=')
+            if (idx > 0) {
+                localSigningProps[trimmed.substring(0, idx).trim()] = trimmed.substring(idx + 1).trim()
+            }
+        }
+    }
+}
+fun localProp(name: String): String? = localSigningProps[name]
+
 android {
     namespace = "com.smartaccountant.pro"
     compileSdk = 35
@@ -14,8 +29,8 @@ android {
         applicationId = "com.smartaccountant.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 28
-        versionName = "3.9.0"
+        versionCode = 55
+        versionName = "4.0.26"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -26,6 +41,15 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        create("release") {
+            val store = localProp("releaseStoreFile")
+            if (!store.isNullOrBlank()) {
+                storeFile = file(store)
+                storePassword = localProp("releaseStorePassword")
+                keyAlias = localProp("releaseKeyAlias")
+                keyPassword = localProp("releaseKeyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -33,7 +57,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (localProp("releaseStoreFile").isNullOrBlank())
+                signingConfigs.getByName("debug")
+            else
+                signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

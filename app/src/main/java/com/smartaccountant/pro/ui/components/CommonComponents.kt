@@ -228,6 +228,27 @@ fun AppSectionCard(
     }
 }
 
+/** ألوان حقول موحدة: تعبئة مميزة عن البطاقات + حد واضح — تُستخدم في حقول الإدخال */
+@Composable
+fun appOutlinedFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+)
+
+/** ظل خفيف موحد للأزرار الرئيسية يميزها عن الخلفية */
+@Composable
+fun appButtonElevation() = ButtonDefaults.buttonElevation(
+    defaultElevation = 3.dp,
+    pressedElevation = 6.dp,
+    focusedElevation = 4.dp,
+    hoveredElevation = 4.dp,
+    disabledElevation = 0.dp
+)
+
 /** صف ترويسة جدول بأعمدة — يُستخدم في السندات والتقارير */
 @Composable
 fun TableHeaderRow(

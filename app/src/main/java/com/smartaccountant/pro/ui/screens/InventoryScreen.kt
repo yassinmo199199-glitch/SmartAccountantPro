@@ -32,9 +32,16 @@ import com.smartaccountant.pro.ui.components.PermissionGuard
 import com.smartaccountant.pro.ui.theme.CreditGreen
 import com.smartaccountant.pro.ui.theme.DebitRed
 import com.smartaccountant.pro.ui.viewmodel.MainViewModel
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import com.smartaccountant.pro.services.ProductImportResult
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +59,46 @@ fun InventoryScreen(mainViewModel: MainViewModel, onBack: () -> Unit) {
     var searchQuery by remember { mutableStateOf("") }
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var showAddProduct by remember { mutableStateOf(false) }
+    var showDeleteImportedConfirm by remember { mutableStateOf(false) }
+    var importedCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(companyId, products) {
+        if (companyId.isNotBlank()) {
+            importedCount = mainViewModel.container.db.inventoryDao().countImportedProducts(companyId)
+        }
+    }
+
+    val context = LocalContext.current
+    var pendingImport by remember { mutableStateOf<ProductImportResult?>(null) }
+    var showImportPreview by remember { mutableStateOf(false) }
+    var isImporting by remember { mutableStateOf(false) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isImporting = true
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        val stream = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("تعذر فتح الملف")
+                        stream.use {
+                            mainViewModel.container.excelService.parseProductsSpreadsheet(it, companyId, session.warehouses)
+                        }
+                    }
+                    when {
+                        result.errorMessage != null -> mainViewModel.showMessage(result.errorMessage)
+                        result.products.isEmpty() -> mainViewModel.showMessage("لم يتم العثور على أصناف قابلة للاستيراد في الملف")
+                        else -> {
+                            pendingImport = result
+                            showImportPreview = true
+                        }
+                    }
+                } catch (e: Exception) {
+                    mainViewModel.showError(e, "تعذر قراءة ملف الاستيراد")
+                } finally {
+                    isImporting = false
+                }
+            }
+        }
+    }
 
     val filtered = remember(products, searchQuery) {
         if (searchQuery.isBlank()) products
@@ -65,7 +112,29 @@ fun InventoryScreen(mainViewModel: MainViewModel, onBack: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("المخزون والأصناف") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } },
+                actions = {
+                    if (canEdit) {
+                        IconButton(onClick = { showDeleteImportedConfirm = true }) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = "حذف الأصناف المستوردة", tint = DebitRed)
+                        }
+                        IconButton(
+                            onClick = {
+                                importLauncher.launch(
+                                    arrayOf(
+                                        "text/csv",
+                                        "text/comma-separated-values",
+                                        "application/vnd.ms-excel",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "*/*"
+                                    )
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Default.FileUpload, contentDescription = "استيراد من Excel")
+                        }
+                    }
+                }
             )
         },
         floatingActionButton = {
@@ -201,6 +270,51 @@ fun InventoryScreen(mainViewModel: MainViewModel, onBack: () -> Unit) {
         }
     }
 
+    if (showDeleteImportedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteImportedConfirm = false },
+            title = { Text("حذف الأصناف المستوردة") },
+            text = {
+                Text("سيتم حذف $importedCount صنفاً مستورداً من ملف Excel (بلا أسعار) من القائمة ونقلها إلى سلة المحذوفات، وستُزامَن إزالتها إلى السحابة. الأصناف ذات الأسعار لن تُمسّ. يمكنك استعادتها لاحقاً من السلة.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteImportedConfirm = false
+                    scope.launch {
+                        try {
+                            mainViewModel.container.syncEngine.stopCurrentSync()
+                            val now = System.currentTimeMillis()
+                            val dao = mainViewModel.container.db.inventoryDao()
+                            mainViewModel.container.db.withTransaction {
+                                dao.deactivateImportedMovements(companyId, now)
+                                dao.softDeleteImportedProducts(companyId, now)
+                                user?.let { actor ->
+                                    mainViewModel.container.db.userSyncDao().insertAuditLog(
+                                        AuditLogEntity(
+                                            companyId = companyId,
+                                            userId = actor.id,
+                                            userName = actor.fullName,
+                                            deviceName = mainViewModel.container.deviceName,
+                                            action = AuditAction.DELETE,
+                                            entityType = "أصناف مخزنية",
+                                            entityId = "bulk-imported",
+                                            summary = "حذف جماعي للأصناف المستوردة من Excel"
+                                        )
+                                    )
+                                }
+                            }
+                            mainViewModel.container.syncEngine.scheduleBackgroundSync(companyId)
+                            mainViewModel.showMessage("تم حذف الأصناف المستوردة")
+                        } catch (e: Exception) {
+                            mainViewModel.showError(e, "تعذرت عملية الحذف الجماعي")
+                        }
+                    }
+                }) { Text("حذف الكل", color = DebitRed) }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteImportedConfirm = false }) { Text("إلغاء") } }
+        )
+    }
+
     // ===== نافذة إضافة/تعديل صنف =====
     val dialogProduct = if (showAddProduct) ProductEntity(companyId = companyId, warehouseId = session.warehouses.firstOrNull { it.isDefault }?.id ?: "wh-main", name = "") else editingProduct
     if (dialogProduct != null) {
@@ -250,6 +364,130 @@ fun InventoryScreen(mainViewModel: MainViewModel, onBack: () -> Unit) {
                 }
             }
         )
+    }
+
+    if (isImporting) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("استيراد من Excel") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    Text("جارٍ قراءة الملف وتحليله...")
+                }
+            },
+            confirmButton = {},
+            dismissButton = {}
+        )
+    }
+
+    if (showImportPreview) {
+        val result = pendingImport
+        if (result != null) {
+            val existingBarcodes = remember(result, products) {
+                products.mapNotNull { it.barcode.takeIf { b -> b.isNotBlank() } }.toSet()
+            }
+            val duplicateCount = result.products.count { it.barcode.isNotBlank() && it.barcode in existingBarcodes }
+            AlertDialog(
+                onDismissRequest = { showImportPreview = false },
+                title = { Text("معاينة الاستيراد من Excel") },
+                text = {
+                    Column(
+                        modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "صفوف مقروءة: ${result.parsedRows} • أصناف جديدة: ${result.products.size - duplicateCount} • ستُدمج مع موجود بجهازك: $duplicateCount • صفوف مدموجة بنفس الرقم داخل الملف: ${result.skippedDuplicates}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (result.sheetWarehouses.isNotEmpty()) {
+                            Text(
+                                "قيم المخزن في الملف: ${result.sheetWarehouses.take(12).joinToString("، ")} — غير المطابق بأسماء مخازن جهازك سيُحوَّل للمخزن الرئيسي الافتراضي.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            "ملاحظة: أسعار الشراء والبيع ستدخل 0 وتُكمَّل من تعديل الصنف، والتصنيف «عام». الكميات تُدخَل كرصيد افتتاحي.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider()
+                        result.products.take(100).forEach { p ->
+                            val isDup = p.barcode.isNotBlank() && p.barcode in existingBarcodes
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(p.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "${p.barcode.ifBlank { "بدون رقم" }} • ${p.unit1Name} • مخزن: ${session.warehouses.find { it.id == p.warehouseId }?.name ?: "الافتراضي"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text("كمية: ${p.stockQuantity}", style = MaterialTheme.typography.bodySmall)
+                                if (isDup) Text("سيُدمج", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (result.products.size > 100) {
+                            Text(
+                                "...و ${result.products.size - 100} صنف آخر",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showImportPreview = false
+                        val existingByBarcode = products.filter { it.barcode.isNotBlank() }.associateBy { it.barcode }
+                        val newProducts = mutableListOf<ProductEntity>()
+                        val merges = mutableListOf<Pair<ProductEntity, ProductEntity>>()
+                        result.products.forEach { prod ->
+                            val existing = if (prod.barcode.isNotBlank()) existingByBarcode[prod.barcode] else null
+                            if (existing != null) merges.add(existing to prod) else newProducts.add(prod)
+                        }
+                        scope.launch {
+                            try {
+                                val now = System.currentTimeMillis()
+                                val remap = merges.associate { (existing, imported) -> imported.id to existing.id }
+                                val newIds = newProducts.map { it.id }.toSet()
+                                val movementsToSave = result.movements.mapNotNull { mv ->
+                                    val targetId = remap[mv.productId] ?: mv.productId
+                                    if (mv.productId in newIds || remap.containsKey(mv.productId)) {
+                                        if (targetId == mv.productId) mv else mv.copy(productId = targetId)
+                                    } else null
+                                }
+                                mainViewModel.container.db.withTransaction {
+                                    val dao = mainViewModel.container.db.inventoryDao()
+                                    newProducts.forEach { prod ->
+                                        dao.upsertProduct(prod.copy(createdByUserId = user?.id.orEmpty(), updatedAt = now))
+                                    }
+                                    merges.forEach { (existing, imported) ->
+                                        dao.upsertProduct(
+                                            existing.copy(
+                                                stockQuantity = existing.stockQuantity + imported.stockQuantity,
+                                                updatedAt = now
+                                            )
+                                        )
+                                    }
+                                    movementsToSave.forEach { dao.upsertStockMovement(it) }
+                                }
+                                mainViewModel.container.syncEngine.scheduleBackgroundSync(companyId)
+                                mainViewModel.showMessage("تم استيراد ${newProducts.size} صنف جديد ودمج ${merges.size} صنف موجود")
+                            } catch (e: Exception) {
+                                mainViewModel.showError(e, "تعذرت عملية الاستيراد")
+                            }
+                        }
+                    }) { Text("تأكيد الاستيراد") }
+                },
+                dismissButton = { TextButton(onClick = { showImportPreview = false }) { Text("إلغاء") } }
+            )
+        }
     }
 }
 

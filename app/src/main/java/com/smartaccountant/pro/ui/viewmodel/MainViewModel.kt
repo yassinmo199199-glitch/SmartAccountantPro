@@ -95,6 +95,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     init {
         // فحص التحديثات تلقائياً: عند التشغيل ثم كل 6 ساعات أثناء عمل التطبيق
         viewModelScope.launch {
+            container.cloudMediaStorage.cleanOldCacheImages()
             while (true) {
                 checkForAppUpdate()
                 delay(6 * 60 * 60 * 1000L)
@@ -620,7 +621,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun triggerManualSync() {
         val companyId = _session.value.activeCompany?.id ?: return
         viewModelScope.launch {
-            container.syncEngine.syncPendingNow(companyId)
+            container.syncEngine.syncPendingNow(companyId, force = true)
         }
     }
 

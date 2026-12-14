@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
@@ -54,19 +55,33 @@ fun MoreScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToGeneralJournal: () -> Unit,
     onNavigateToCostCenters: () -> Unit,
-    onNavigateToGlobalSearch: () -> Unit
+    onNavigateToInventory: () -> Unit,
+    onNavigateToCashBoxes: () -> Unit,
+    onNavigateToRemittances: () -> Unit,
+    onNavigateToPos: () -> Unit,
+    onNavigateToDeleted: () -> Unit,
+    onNavigateToSyncCenter: () -> Unit,
+    onNavigateToBankReconciliation: () -> Unit
 ) {
     val session by mainViewModel.session.collectAsState()
     val user = session.currentUser
     val perms = user?.let(PermissionManager::permissionsOf) ?: UserPermissions()
 
-    val quickActions = listOf(
-        MoreItem("البحث الشامل", "ابحث في كل كيانات الشركة", Icons.Default.Search, Color(0xFF37474F),
-            onNavigateToGlobalSearch)
+    val daily = listOf(
+        MoreItem("المخزون والأصناف", "الكميات والأسعار والباركود", Icons.Default.Inventory2, Color(0xFF2E7D32),
+            onNavigateToInventory) { it.canViewInventory },
+        MoreItem("الصناديق والعملات", "الصندوق والبنوك وأسعار الصرف", Icons.Default.AccountBalanceWallet, Color(0xFF00838F),
+            onNavigateToCashBoxes) { it.canViewAllCashBoxes || it.canExchangeCurrency },
+        MoreItem("الحوالات", "حوالات واردة وصادرة والعمولات", Icons.Default.SwapHoriz, Color(0xFFEF6C00),
+            onNavigateToRemittances) { it.canManageRemittances },
+        MoreItem("نقطة البيع", "بيع سريع من المخزون", Icons.Default.PointOfSale, Color(0xFFEC4899),
+            onNavigateToPos) { it.canCreateSaleInvoice },
+        MoreItem("التسوية البنكية", "مطابقة سندات الصندوق والبنك مع الكشوف", Icons.Default.AssignmentTurnedIn, Color(0xFF1565C0),
+            onNavigateToBankReconciliation) { it.canViewStatements }
     ).filter { it.visible(perms) }
 
     val sections = listOf(
-        MoreItem("اليومية العامة", "دفتر يومية يعرض جميع الحركات والقيود", Icons.Default.MenuBook, Color(0xFF1565C0),
+        MoreItem("اليومية العامة", "دفتر يومية يعرض جميع الحركات والقيود", Icons.AutoMirrored.Filled.MenuBook, Color(0xFF1565C0),
             onNavigateToGeneralJournal) { it.canViewFinancialReports }
     ).filter { it.visible(perms) }
 
@@ -79,6 +94,10 @@ fun MoreScreen(
             onNavigateToAudit) { it.canViewAuditLogs },
         MoreItem("الإعدادات", "إعدادات الشركة والمزامنة", Icons.Default.Settings, Color(0xFF455A64),
             onNavigateToSettings) { it.canManageSettings },
+        MoreItem("سلة المحذوفات", "استعادة السندات والحسابات والفواتير والأصناف المحذوفة", Icons.Default.Restore, Color(0xFF00838F),
+            onNavigateToDeleted) { it.canManageSettings },
+        MoreItem("مركز المزامنة", "حالة المزامنة والتعارضات بين الأجهزة", Icons.Default.Sync, Color(0xFF1565C0),
+            onNavigateToSyncCenter) { it.canManageSettings },
         MoreItem("تحديثات التطبيق (OTA)", "البحث عن إصدار جديد وتحديث التطبيق مباشرة", Icons.Default.SystemUpdate, Color(0xFF0288D1),
             { mainViewModel.checkForAppUpdate(manualCheck = true) })
     ).filter { it.visible(perms) }
@@ -99,7 +118,7 @@ fun MoreScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            MoreSectionCard(title = "عمليات سريعة", icon = Icons.Default.Bolt, accent = ActionOrange, items = quickActions)
+            MoreSectionCard(title = "العمليات اليومية", icon = Icons.Default.Work, accent = SecondaryTeal, items = daily)
             MoreSectionCard(title = "الأقسام", icon = Icons.Default.GridView, accent = SecondaryTeal, items = sections)
             if (admin.isNotEmpty()) {
                 MoreSectionCard(title = "الإدارة", icon = Icons.Default.AdminPanelSettings, accent = DebitRed, items = admin)
@@ -154,7 +173,7 @@ private fun MoreNavRow(item: MoreItem) {
             }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
         Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

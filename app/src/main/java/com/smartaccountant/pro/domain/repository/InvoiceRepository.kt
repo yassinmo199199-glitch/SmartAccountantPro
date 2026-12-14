@@ -167,6 +167,15 @@ class InvoiceRepository(
                 }
             }
 
+            // فاتورة تُحفظ مرحّلة من البداية (زر «حفظ وترحيل» في المحرر ونقاط البيع):
+            // نُنشئ سندها التلقائي هنا كما يفعل togglePostInvoice، حتى لا تختفي من كشف الحساب.
+            if (!isEdit && finalInvoice.isPosted) {
+                syncAutomaticVoucher(
+                    currentUser, finalInvoice, settings,
+                    shouldExist = !finalInvoice.isArchived, now = now
+                )
+            }
+
             db.userSyncDao().insertAuditLog(
                 AuditLogEntity(
                     companyId = finalInvoice.companyId,

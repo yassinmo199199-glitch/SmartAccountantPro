@@ -1,7 +1,6 @@
 package com.smartaccountant.pro.core.config
 
 object AppConfig {
-    const val APP_VERSION_NAME = "2.1.0"
     const val ENABLE_CLOUD_SYNC = true
     const val SYNC_INTERVAL_MINUTES = 15L
 

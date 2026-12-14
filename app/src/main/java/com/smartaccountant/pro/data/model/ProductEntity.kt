@@ -25,10 +25,18 @@ data class ProductEntity(
     val stockQuantity: Double = 0.0,
     val minStockAlert: Double = 5.0,
     val expiryDateMillis: Long? = null,
+    val imageUrl: String = "",
     val notes: String = "",
     val createdByUserId: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
     val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
     val conflictJson: String? = null,
     val isDeleted: Boolean = false
-)
+) {
+    @androidx.room.Ignore
+    var imageData: String? = null
+    @androidx.room.Ignore
+    var imageStoragePath: String? = null
+    @androidx.room.Ignore
+    var lastModifiedAt: String? = null
+}

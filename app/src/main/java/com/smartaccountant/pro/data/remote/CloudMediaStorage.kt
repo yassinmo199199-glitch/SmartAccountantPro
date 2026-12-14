@@ -8,6 +8,7 @@ import com.smartaccountant.pro.core.config.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,6 +55,73 @@ class CloudMediaStorage(private val context: Context) {
         ""
     }
 
+    suspend fun compressImageToBase64(file: File): String = withContext(Dispatchers.IO) {
+        if (!file.isFile || file.length() == 0L) return@withContext ""
+        try {
+            val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return@withContext ""
+            val maxDim = 640
+            val width = bitmap.width
+            val height = bitmap.height
+            val scaledBitmap = if (width > maxDim || height > maxDim) {
+                val ratio = Math.min(maxDim.toFloat() / width, maxDim.toFloat() / height)
+                val targetW = (width * ratio).toInt()
+                val targetH = (height * ratio).toInt()
+                android.graphics.Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            } else {
+                bitmap
+            }
+
+            val baos = java.io.ByteArrayOutputStream()
+            scaledBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 55, baos)
+            val bytes = baos.toByteArray()
+            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            ""
+        }
+    }
+
+    suspend fun decodeBase64ToFile(base64Data: String, fileName: String): File? = withContext(Dispatchers.IO) {
+        if (base64Data.isBlank()) return@withContext null
+        try {
+            val file = File(context.filesDir, fileName)
+            if (file.exists() && file.length() > 0) return@withContext file
+            
+            // If data URI format, strip prefix
+            val cleanBase64 = if (base64Data.startsWith("data:")) {
+                base64Data.substringAfter(",")
+            } else {
+                base64Data
+            }
+            
+            val bytes = android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+            val fos = java.io.FileOutputStream(file)
+            fos.write(bytes)
+            fos.flush()
+            fos.close()
+            file
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    suspend fun cleanOldCacheImages() = withContext(Dispatchers.IO) {
+        try {
+            val cacheDir = context.filesDir
+            val files = cacheDir.listFiles { _, name -> name.startsWith("IMG_B64_") }
+            val sevenDaysMillis = 7L * 24 * 60 * 60 * 1000
+            val now = System.currentTimeMillis()
+            files?.forEach { file ->
+                if (now - file.lastModified() > sevenDaysMillis) {
+                    file.delete()
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
     private fun compressImageFile(file: File): File {
         return try {
             val bitmap = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return file
@@ -98,7 +166,11 @@ class CloudMediaStorage(private val context: Context) {
         check(FirebaseApp.getApps(context).isNotEmpty()) { "Firebase غير مهيأ لرفع المرفق" }
         val ref = FirebaseStorage.getInstance().reference
             .child("companies/$companyId/$folder/${UUID.randomUUID()}_${file.name}")
-        ref.putFile(Uri.fromFile(file)).await()
-        return ref.downloadUrl.await().toString()
+        // مهلة قصيرة: عند عدم الاتصال يعلّق رفع Firebase بانتظار الشبكة،
+        // ولا يجوز أن يمنع ذلك الحفظ المحلي — عند الانتهاء نرجع فارغاً ليستخدم المستدعي البديل المحلي/Base64
+        return withTimeoutOrNull(8_000L) {
+            ref.putFile(Uri.fromFile(file)).await()
+            ref.downloadUrl.await().toString()
+        } ?: ""
     }
 }

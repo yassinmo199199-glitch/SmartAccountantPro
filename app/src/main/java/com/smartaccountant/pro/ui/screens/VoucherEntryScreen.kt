@@ -33,12 +33,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.smartaccountant.pro.core.utils.ArabicTafqeet
+import com.smartaccountant.pro.core.utils.CurrencyFormatter
 import com.smartaccountant.pro.core.utils.DateUtils
 import com.smartaccountant.pro.data.model.VoucherEntity
 import com.smartaccountant.pro.data.model.VoucherLineEntity
 import com.smartaccountant.pro.data.model.VoucherType
 import com.smartaccountant.pro.ui.components.CalculatorDialog
 import com.smartaccountant.pro.ui.components.PermissionGuard
+import com.smartaccountant.pro.ui.components.appButtonElevation
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
 import com.smartaccountant.pro.ui.theme.CreditGreen
 import com.smartaccountant.pro.ui.theme.DebitRed
 import com.smartaccountant.pro.ui.theme.WarningAmber
@@ -64,7 +71,18 @@ data class VoucherLineUIState(
     val creditValue: Double get() = credit.toDoubleOrNull() ?: 0.0
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** ألوان موحّدة لحقول إدخال السند: تعبئة مميزة عن خلفية البطاقة + حد واضح في الوضعين الفاتح والداكن */
+@Composable
+private fun voucherFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+    errorContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun VoucherEntryScreen(
     initialType: VoucherType,
@@ -109,6 +127,8 @@ fun VoucherEntryScreen(
     val isBalanced = kotlin.math.abs(balanceDifference) < 0.001
 
     var showCalc by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    val amountBringIntoView = remember { BringIntoViewRequester() }
     val attachmentPathState = remember { mutableStateOf<String?>(null) }
     var attachmentPath by attachmentPathState
     val savedAttachmentPathState = remember { mutableStateOf<String?>(null) }
@@ -239,8 +259,10 @@ fun VoucherEntryScreen(
             mainViewModel.showMessage("يرجى إدخال مبلغ صحيح أكبر من الصفر")
             return
         }
+        if (isSaving) return
 
         scope.launch {
+            isSaving = true
             try {
                 val finalDescription = buildString {
                     append(description.trim())
@@ -293,6 +315,8 @@ fun VoucherEntryScreen(
                 onBack()
             } catch (e: Exception) {
                 mainViewModel.showError(e, "تعذر حفظ السند")
+            } finally {
+                isSaving = false
             }
         }
     }
@@ -312,8 +336,10 @@ fun VoucherEntryScreen(
             mainViewModel.showMessage("يجب إدخال سطر واحد صحيح على الأقل")
             return
         }
+        if (isSaving) return
 
         scope.launch {
+            isSaving = true
             try {
                 val finalDescription = buildString {
                     append(description.trim())
@@ -378,6 +404,8 @@ fun VoucherEntryScreen(
                 onBack()
             } catch (e: Exception) {
                 mainViewModel.showError(e, "تعذر حفظ السند")
+            } finally {
+                isSaving = false
             }
         }
     }
@@ -398,9 +426,49 @@ fun VoucherEntryScreen(
             )
         },
         bottomBar = {
-            if (!isSingleMode) {
+            if (isSingleMode) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("المبلغ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val parsedAmountBar = amountText.toDoubleOrNull() ?: 0.0
+                            Text(
+                                text = if (parsedAmountBar > 0) "${CurrencyFormatter.format(parsedAmountBar)} ${currentCurrency?.symbol ?: ""}".trim() else "—",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selectedType == VoucherType.RECEIPT) CreditGreen else DebitRed
+                            )
+                        }
+                        Button(
+                            onClick = { submitSingleVoucher() },
+                            enabled = !isSaving,
+                            elevation = appButtonElevation(),
+                            modifier = Modifier.height(52.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selectedType == VoucherType.RECEIPT) CreditGreen else DebitRed
+                            )
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isSaving) "جارٍ الحفظ..." else if (editingVoucher != null) "تحديث ${selectedType.arabicTitle}" else "حفظ ${selectedType.arabicTitle}",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 8.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -424,10 +492,11 @@ fun VoucherEntryScreen(
 
                             Button(
                                 onClick = { submitCompoundVoucher() },
-                                enabled = isBalanced && totalDebit > 0,
+                                enabled = isBalanced && totalDebit > 0 && !isSaving,
+                                elevation = appButtonElevation(),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                             ) {
-                                Text("حفظ القيد", fontWeight = FontWeight.Bold)
+                                Text(if (isSaving) "جارٍ الحفظ..." else "حفظ القيد", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -440,16 +509,13 @@ fun VoucherEntryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // ===== محدد نوع السند (أزرار التبديل السريعة) =====
+                // ===== محدد نوع السند — ثابت أعلى الشاشة لا يختفي مع التمرير =====
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
@@ -472,53 +538,14 @@ fun VoucherEntryScreen(
                     )
                 }
 
-                // ===== الترويسة العلوية =====
-                val headerColor = when (selectedType) {
-                    VoucherType.RECEIPT -> Color(0xFF1B5E20)
-                    VoucherType.PAYMENT -> Color(0xFFB71C1C)
-                    else -> Color(0xFF1B3A6B)
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(listOf(headerColor, headerColor.copy(alpha = 0.85f))),
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(16.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.2f)) {
-                                Icon(
-                                    imageVector = when (selectedType) {
-                                        VoucherType.RECEIPT -> Icons.AutoMirrored.Filled.CallReceived
-                                        VoucherType.PAYMENT -> Icons.AutoMirrored.Filled.CallMade
-                                        else -> Icons.Default.AccountBalance
-                                    },
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = if (editingVoucher != null) "تعديل ${selectedType.arabicTitle}" else selectedType.arabicTitle,
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(todayText, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
 
                 if (isSingleMode) {
                     // ==========================================
@@ -527,15 +554,21 @@ fun VoucherEntryScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Text(
+                                text = if (editingVoucher != null) "تعديل ${selectedType.arabicTitle}" else selectedType.arabicTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(todayText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             // 1. اختيار الحساب (الطرف / العميل / المورد)
                             var accountExpanded by remember { mutableStateOf(false) }
                             var accountSearchQuery by remember { mutableStateOf("") }
@@ -559,6 +592,7 @@ fun VoucherEntryScreen(
                                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountExpanded) },
                                     shape = RoundedCornerShape(12.dp),
+                                    colors = voucherFieldColors(),
                                     modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                 )
                                 ExposedDropdownMenu(
@@ -613,6 +647,7 @@ fun VoucherEntryScreen(
                                     leadingIcon = { Icon(if (selectedCashBox?.isBank == true) Icons.Default.AccountBalance else Icons.Default.PointOfSale, contentDescription = null) },
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = cashBoxExpanded) },
                                     shape = RoundedCornerShape(12.dp),
+                                    colors = voucherFieldColors(),
                                     modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                 )
                                 ExposedDropdownMenu(
@@ -644,8 +679,13 @@ fun VoucherEntryScreen(
                                 },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
+                                textStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                colors = voucherFieldColors(),
+                                modifier = Modifier.fillMaxWidth().bringIntoViewRequester(amountBringIntoView)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) scope.launch { delay(300); amountBringIntoView.bringIntoView() }
+                                    }
                             )
 
                             val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
@@ -670,7 +710,8 @@ fun VoucherEntryScreen(
                                 OutlinedButton(
                                     onClick = { showDatePicker = true },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
                                 ) {
                                     Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -690,6 +731,7 @@ fun VoucherEntryScreen(
                                         label = { Text("العملة") },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = currencyExpanded) },
                                         shape = RoundedCornerShape(12.dp),
+                                        colors = voucherFieldColors(),
                                         modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
@@ -708,10 +750,11 @@ fun VoucherEntryScreen(
                                 value = description,
                                 onValueChange = { description = it },
                                 modifier = Modifier.fillMaxWidth(),
-                                minLines = 2,
+                                minLines = 1,
                                 label = { Text("البيان / ملاحظة السند") },
                                 leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = voucherFieldColors()
                             )
 
                             Row(
@@ -736,14 +779,16 @@ fun VoucherEntryScreen(
                                 singleLine = true,
                                 label = { Text("رقم المرجع / الشيك (اختياري)") },
                                 leadingIcon = { Icon(Icons.Default.Numbers, contentDescription = null) },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = voucherFieldColors()
                             )
 
                             // 7. مرفق الصورة
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("مرفق صورة السند (اختياري)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -787,25 +832,7 @@ fun VoucherEntryScreen(
                                 }
                             }
 
-                            Spacer(Modifier.height(8.dp))
-
-                            // 8. زر الحفظ الرئيسي للسند الفردي
-                            Button(
-                                onClick = { submitSingleVoucher() },
-                                modifier = Modifier.fillMaxWidth().height(52.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selectedType == VoucherType.RECEIPT) CreditGreen else DebitRed
-                                )
-                            ) {
-                                Icon(Icons.Default.Save, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (editingVoucher != null) "تحديث ${selectedType.arabicTitle}" else "حفظ ${selectedType.arabicTitle}",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Spacer(Modifier.height(4.dp))
                         }
                     }
                 } else {
@@ -815,7 +842,7 @@ fun VoucherEntryScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -823,7 +850,8 @@ fun VoucherEntryScreen(
                                 OutlinedButton(
                                     onClick = { showDatePicker = true },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
                                 ) {
                                     Icon(Icons.Default.Event, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -843,6 +871,7 @@ fun VoucherEntryScreen(
                                         label = { Text("العملة") },
                                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = currencyExpanded) },
                                         shape = RoundedCornerShape(12.dp),
+                                        colors = voucherFieldColors(),
                                         modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                     )
                                     ExposedDropdownMenu(expanded = currencyExpanded, onDismissRequest = { currencyExpanded = false }) {
@@ -862,7 +891,8 @@ fun VoucherEntryScreen(
                                 minLines = 1,
                                 label = { Text("البيان العام للقيد") },
                                 leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                colors = voucherFieldColors()
                             )
                         }
                     }
@@ -874,8 +904,8 @@ fun VoucherEntryScreen(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -893,6 +923,7 @@ fun VoucherEntryScreen(
                                             placeholder = { Text("اختر الحساب...") },
                                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = accountExpanded) },
                                             shape = RoundedCornerShape(12.dp),
+                                            colors = voucherFieldColors(),
                                             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                         )
                                         ExposedDropdownMenu(expanded = accountExpanded, onDismissRequest = { accountExpanded = false }) {
@@ -932,6 +963,8 @@ fun VoucherEntryScreen(
                                             voucherLines = newLines
                                         },
                                         label = { Text("مدين (+)") },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = voucherFieldColors(),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
@@ -944,6 +977,8 @@ fun VoucherEntryScreen(
                                             voucherLines = newLines
                                         },
                                         label = { Text("دائن (-)") },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = voucherFieldColors(),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
@@ -958,6 +993,8 @@ fun VoucherEntryScreen(
                                             voucherLines = newLines
                                         },
                                         placeholder = { Text("ملاحظة السطر (اختياري)") },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = voucherFieldColors(),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -973,6 +1010,8 @@ fun VoucherEntryScreen(
                                                 onValueChange = {},
                                                 readOnly = true,
                                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = ccExpanded) },
+                                                shape = RoundedCornerShape(12.dp),
+                                                colors = voucherFieldColors(),
                                                 modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true).fillMaxWidth()
                                             )
                                             ExposedDropdownMenu(expanded = ccExpanded, onDismissRequest = { ccExpanded = false }) {
@@ -1018,7 +1057,8 @@ fun VoucherEntryScreen(
                     }
                 }
 
-                Spacer(Modifier.height(80.dp))
+                Spacer(Modifier.height(24.dp))
+                }
             }
         }
     }

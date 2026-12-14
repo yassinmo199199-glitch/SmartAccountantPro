@@ -2,6 +2,7 @@ package com.smartaccountant.pro.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
 import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -41,7 +42,9 @@ import com.smartaccountant.pro.ui.components.PermissionGuard
 import com.smartaccountant.pro.ui.theme.CreditGreen
 import com.smartaccountant.pro.ui.theme.DebitRed
 import com.smartaccountant.pro.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,7 +116,7 @@ fun VoucherDetailsScreen(
                                     val partyAcc = accountsMap[currentVoucher.accountId]
                                     val msg = "مستند ${currentVoucher.type.arabicTitle} رقم: ${currentVoucher.displayNumber}\nالمبلغ: ${CurrencyFormatter.formatAmount(currentVoucher.amount)} ${currency?.symbol ?: ""}\nالتاريخ: ${DateUtils.formatDate(currentVoucher.dateMillis)}"
                                     MessagingShareService.sendWhatsAppMessage(context, partyAcc?.phone.orEmpty(), msg)
-                                    MessagingShareService.openPdf(context, pdfFile)
+                                    MessagingShareService.openPdf(context, pdfFile, "عرض مستند ${currentVoucher.type.arabicTitle}")
                                 } catch (e: Exception) {
                                     mainViewModel.showError(e, "فشل المشاركة عبر واتساب")
                                 }
@@ -127,7 +130,7 @@ fun VoucherDetailsScreen(
                             scope.launch {
                                 try {
                                     val pdfFile = generateVoucherPdfFile()
-                                    MessagingShareService.openPdf(context, pdfFile)
+                                    MessagingShareService.openPdf(context, pdfFile, "عرض مستند ${currentVoucher.type.arabicTitle}")
                                 } catch (e: Exception) {
                                     mainViewModel.showError(e, "فشل تصدير مستند PDF")
                                 }
@@ -337,7 +340,9 @@ fun VoucherDetailsScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(2f)) {
                                         Text(
-                                            text = accountsMap[line.accountId]?.name ?: "حساب محذوف",
+                                            text = accountsMap[line.accountId]?.name
+                                                ?: session.cashBoxes.find { it.id == line.accountId }?.name
+                                                ?: "حساب غير موجود",
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 13.sp
                                         )
@@ -392,21 +397,40 @@ fun VoucherDetailsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     val url = v.attachmentUrl
-                    val isRemoteOrBase64 = url.startsWith("http") || url.startsWith("data:")
-                    val localFileExists = !isRemoteOrBase64 && File(url).exists()
+                    val isRemote = url.startsWith("http")
+                    val isDataUri = url.startsWith("data:")
+                    var decodedFile by remember(url) { mutableStateOf<File?>(null) }
+                    var decodeDone by remember(url) { mutableStateOf(false) }
+                    LaunchedEffect(url) {
+                        if (isDataUri) {
+                            decodedFile = withContext(Dispatchers.IO) {
+                                try {
+                                    val bytes = Base64.decode(url.substringAfter(',', ""), Base64.DEFAULT)
+                                    File(context.cacheDir, "voucher_attach_${v.id.hashCode()}.jpg").apply { writeBytes(bytes) }
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
+                            decodeDone = true
+                        }
+                    }
+                    val localFile: File? = if (isRemote) null
+                    else if (isDataUri) decodedFile
+                    else File(url).takeIf { it.exists() }
+                    val displayModel: Any? = if (isRemote) url else localFile
 
-                    if (isRemoteOrBase64 || localFileExists) {
+                    if (displayModel != null) {
                         AsyncImage(
-                            model = if (isRemoteOrBase64) url else File(url),
+                            model = displayModel,
                             contentDescription = "صورة المرفق",
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clickable {
                                     try {
                                         val intent = Intent(Intent.ACTION_VIEW)
-                                        val uri = if (isRemoteOrBase64) Uri.parse(url)
+                                        val uri = if (isRemote) Uri.parse(url)
                                         else androidx.core.content.FileProvider.getUriForFile(
-                                            context, "${context.packageName}.fileprovider", File(url)
+                                            context, "${context.packageName}.fileprovider", localFile!!
                                         )
                                         intent.setDataAndType(uri, "image/*")
                                         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -417,15 +441,22 @@ fun VoucherDetailsScreen(
                                 },
                             contentScale = ContentScale.Crop
                         )
+                    } else if (isDataUri && !decodeDone) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        }
                     } else {
                         Box(
                             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                Icon(Icons.Default.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
                                 Spacer(Modifier.height(8.dp))
-                                Text("جاري مزامنة صورة المرفق من السحابة...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("الصورة غير متوفرة على هذا الجهاز", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

@@ -1,5 +1,6 @@
 package com.smartaccountant.pro.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.util.UUID
@@ -36,5 +37,14 @@ data class VoucherEntity(
     val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
     val conflictJson: String? = null,
     val isArchived: Boolean = false, // تمت إضافته ليُستخدم عند إغلاق السنة المالية
-    val isDeleted: Boolean = false
-)
+    val isDeleted: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val isReconciled: Boolean = false // تمت مطابقته في التسوية البنكية/الصندوق
+) {
+    @androidx.room.Ignore
+    var imageData: String? = null
+    @androidx.room.Ignore
+    var imageStoragePath: String? = null
+    @androidx.room.Ignore
+    var lastModifiedAt: String? = null
+}

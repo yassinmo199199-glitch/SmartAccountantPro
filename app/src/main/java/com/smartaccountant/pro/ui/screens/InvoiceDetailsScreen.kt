@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -49,12 +50,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.BrokenImage
 import com.smartaccountant.pro.core.security.PermissionManager
 import com.smartaccountant.pro.core.utils.CurrencyFormatter
 import com.smartaccountant.pro.core.utils.DateUtils
@@ -69,7 +78,10 @@ import com.smartaccountant.pro.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 
 private val InvoiceDetailsHeader = TopBarDark
 
@@ -376,6 +388,10 @@ fun InvoiceDetailsScreen(invoiceId: String, mainViewModel: MainViewModel, onBack
                             }
                         }
 
+                        if (currentInvoice.attachmentUrl.isNotBlank()) {
+                            InvoiceAttachmentImage(currentInvoice)
+                        }
+
                 val outstandingNow = (currentInvoice.netTotal - currentInvoice.paidAmount).coerceAtLeast(0.0)
                 val isSaleInvoice = currentInvoice.type == InvoiceType.SALE || currentInvoice.type == InvoiceType.FREE_SALE
                 if (isSaleInvoice && outstandingNow > 0.0 && !currentInvoice.isArchived) {
@@ -592,4 +608,84 @@ private fun InvoiceItemRow(item: InvoiceItemEntity) {
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+}
+
+@Composable
+private fun InvoiceAttachmentImage(invoice: InvoiceEntity) {
+    val context = LocalContext.current
+    val url = invoice.attachmentUrl
+    val isRemote = url.startsWith("http")
+    val isDataUri = url.startsWith("data:")
+    var decodedFile by remember(url) { mutableStateOf<File?>(null) }
+    var decodeDone by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(url) {
+        if (isDataUri) {
+            decodedFile = withContext(Dispatchers.IO) {
+                try {
+                    val bytes = Base64.decode(url.substringAfter(',', ""), Base64.DEFAULT)
+                    File(context.cacheDir, "invoice_attach_${invoice.id.hashCode()}.jpg").apply { writeBytes(bytes) }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            decodeDone = true
+        }
+    }
+    val localFile: File? = if (isRemote) null
+    else if (isDataUri) decodedFile
+    else File(url).takeIf { it.exists() }
+    val displayModel: Any? = if (isRemote) url else localFile
+
+    Text("المرفقات والصور:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+    Card(
+        modifier = Modifier.fillMaxWidth().height(220.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        if (displayModel != null) {
+            AsyncImage(
+                model = displayModel,
+                contentDescription = "صورة المرفق",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW)
+                            val uri = if (isRemote) Uri.parse(url)
+                            else androidx.core.content.FileProvider.getUriForFile(
+                                context, "${context.packageName}.fileprovider", localFile!!
+                            )
+                            intent.setDataAndType(uri, "image/*")
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            showToastMessage(context, "لا يوجد تطبيق لفتح الصورة")
+                        }
+                    },
+                contentScale = ContentScale.Crop
+            )
+        } else if (isDataUri && !decodeDone) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.height(8.dp))
+                    Text("الصورة غير متوفرة على هذا الجهاز", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+private fun showToastMessage(context: android.content.Context, message: String) {
+    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
 }

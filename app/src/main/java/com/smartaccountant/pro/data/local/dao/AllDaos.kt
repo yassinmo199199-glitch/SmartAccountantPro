@@ -149,6 +149,12 @@ interface AccountDao {
 
     @Query("SELECT * FROM accounts WHERE companyId = :companyId AND isDeleted = 0 AND (LOWER(name) LIKE '%' || LOWER(:query) || '%' OR phone LIKE '%' || :query || '%' OR email LIKE '%' || :query || '%') ORDER BY name ASC LIMIT 20")
     suspend fun searchAccounts(companyId: String, query: String): List<AccountEntity>
+
+    @Query("SELECT * FROM accounts WHERE companyId = :companyId AND isDeleted = 1 ORDER BY name ASC")
+    suspend fun getDeletedAccounts(companyId: String): List<AccountEntity>
+
+    @Query("UPDATE accounts SET isDeleted = 0, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE id = :id")
+    suspend fun restoreAccount(id: String, now: Long)
 }
 
 @Dao
@@ -209,6 +215,18 @@ interface VoucherDao {
 
     @Query("SELECT * FROM vouchers WHERE companyId = :companyId AND isDeleted = 0 AND (displayNumber LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%' OR senderName LIKE '%' || :query || '%' OR receiverName LIKE '%' || :query || '%' OR remittanceNumber LIKE '%' || :query || '%') ORDER BY dateMillis DESC, voucherNumber DESC LIMIT 20")
     suspend fun searchVouchers(companyId: String, query: String): List<VoucherEntity>
+
+    @Query("SELECT * FROM vouchers WHERE companyId = :companyId AND isDeleted = 1 ORDER BY dateMillis DESC, voucherNumber DESC")
+    suspend fun getDeletedVouchers(companyId: String): List<VoucherEntity>
+
+    @Query("UPDATE vouchers SET isDeleted = 0, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE id = :id")
+    suspend fun restoreVoucher(id: String, now: Long)
+
+    @Query("SELECT * FROM vouchers WHERE companyId = :companyId AND cashBoxId = :cashBoxId AND isDeleted = 0 AND dateMillis >= :fromMillis ORDER BY dateMillis ASC, voucherNumber ASC")
+    suspend fun getCashBoxVouchersInPeriod(companyId: String, cashBoxId: String, fromMillis: Long): List<VoucherEntity>
+
+    @Query("UPDATE vouchers SET isReconciled = :reconciled, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE id = :id")
+    suspend fun setVoucherReconciled(id: String, reconciled: Boolean, now: Long)
 }
 
 @Dao
@@ -246,9 +264,27 @@ interface InventoryDao {
     @Query("SELECT * FROM products WHERE companyId = :companyId AND isDeleted = 0 AND (LOWER(name) LIKE '%' || LOWER(:query) || '%' OR barcode LIKE '%' || :query || '%') ORDER BY name ASC LIMIT 20")
     suspend fun searchProducts(companyId: String, query: String): List<ProductEntity>
 
+    @Query("SELECT * FROM products WHERE companyId = :companyId AND isDeleted = 1 ORDER BY name ASC")
+    suspend fun getDeletedProducts(companyId: String): List<ProductEntity>
+
+    @Query("UPDATE products SET isDeleted = 0, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE id = :id")
+    suspend fun restoreProduct(id: String, now: Long)
+
+    @Query("SELECT COUNT(*) FROM products WHERE companyId = :companyId AND isDeleted = 0 AND ((purchasePrice1 = 0 AND salePrice1 = 0 AND categoryName = 'عام') OR id IN (SELECT productId FROM stock_movements WHERE sourceDocId = 'excel-import' AND companyId = :companyId))")
+    suspend fun countImportedProducts(companyId: String): Int
+
+    @Query("UPDATE stock_movements SET isActive = 0, syncStatus = 'PENDING_UPDATE', updatedAt = :now WHERE companyId = :companyId AND productId IN (SELECT id FROM products WHERE companyId = :companyId AND isDeleted = 0 AND ((purchasePrice1 = 0 AND salePrice1 = 0 AND categoryName = 'عام') OR id IN (SELECT productId FROM stock_movements WHERE sourceDocId = 'excel-import' AND companyId = :companyId)))")
+    suspend fun deactivateImportedMovements(companyId: String, now: Long)
+
+    @Query("UPDATE products SET isDeleted = 1, updatedAt = :now, syncStatus = 'PENDING_DELETE' WHERE companyId = :companyId AND isDeleted = 0 AND ((purchasePrice1 = 0 AND salePrice1 = 0 AND categoryName = 'عام') OR id IN (SELECT productId FROM stock_movements WHERE sourceDocId = 'excel-import' AND companyId = :companyId))")
+    suspend fun softDeleteImportedProducts(companyId: String, now: Long)
+
     // سجل الحركات المخزنية الحتمي لإعادة احتساب المخزون بدقة عبر الأجهزة
     @Upsert
     suspend fun upsertStockMovement(movement: StockMovementEntity)
+
+    @Upsert
+    suspend fun upsertStockMovements(movements: List<StockMovementEntity>)
 
     @Query("UPDATE stock_movements SET isActive = :isActive, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE sourceDocId = :sourceDocId")
     suspend fun setMovementsActiveBySource(sourceDocId: String, isActive: Boolean, now: Long)
@@ -336,4 +372,13 @@ interface InvoiceDao {
 
     @Query("SELECT * FROM invoices WHERE companyId = :companyId AND isDeleted = 0 AND (displayNumber LIKE '%' || :query || '%' OR notes LIKE '%' || :query || '%' OR CAST(invoiceNumber AS TEXT) LIKE '%' || :query || '%') ORDER BY dateMillis DESC, invoiceNumber DESC LIMIT 20")
     suspend fun searchInvoices(companyId: String, query: String): List<InvoiceEntity>
+
+    @Query("SELECT * FROM invoices WHERE companyId = :companyId AND isDeleted = 1 ORDER BY dateMillis DESC, invoiceNumber DESC")
+    suspend fun getDeletedInvoices(companyId: String): List<InvoiceEntity>
+
+    @Query("UPDATE invoices SET isDeleted = 0, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE id = :id")
+    suspend fun restoreInvoice(id: String, now: Long)
+
+    @Query("UPDATE invoice_items SET isDeleted = 0, updatedAt = :now, syncStatus = 'PENDING_UPDATE' WHERE invoiceId = :invoiceId")
+    suspend fun restoreInvoiceItems(invoiceId: String, now: Long)
 }

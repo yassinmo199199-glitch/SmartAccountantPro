@@ -205,7 +205,7 @@ fun GeneralJournalScreen(
                                     Text(DateUtils.formatDate(line.voucher.dateMillis), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Column(modifier = Modifier.weight(2f)) {
-                                    Text(accountsMap[line.accountId] ?: "حساب محذوف", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(accountsMap[line.accountId] ?: session.cashBoxes.find { it.id == line.accountId }?.name ?: "حساب غير موجود", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     val desc = if (line.lineNote.isNotBlank()) line.lineNote else line.voucher.description
                                     if (desc.isNotBlank()) {
                                         Text(desc, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)

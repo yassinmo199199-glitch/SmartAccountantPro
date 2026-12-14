@@ -40,5 +40,8 @@ sealed class Screen(val route: String, val title: String) {
     data object GeneralJournal : Screen("general_journal", "الدفتر العام")
     data object CostCenters : Screen("cost_centers", "مراكز التكلفة")
     data object Pos : Screen("pos", "نقطة البيع السريعة (POS)")
+    data object BankReconciliation : Screen("bank_reconciliation", "التسوية البنكية")
+    data object DeletedItems : Screen("deleted_items", "سلة المحذوفات")
+    data object SyncCenter : Screen("sync_center", "مركز المزامنة")
     data object More : Screen("more", "المزيد")
 }

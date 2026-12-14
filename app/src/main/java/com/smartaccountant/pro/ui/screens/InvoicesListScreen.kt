@@ -99,7 +99,7 @@ fun InvoicesListScreen(mainViewModel: MainViewModel, navController: NavControlle
                     isRefreshing = true
                     try {
                         if (companyId.isNotBlank()) {
-                            mainViewModel.container.syncEngine.syncPendingNow(companyId)
+                            mainViewModel.container.syncEngine.syncPendingNow(companyId, force = true)
                         }
                         invoicesFlow.first()
                     } catch (e: CancellationException) {

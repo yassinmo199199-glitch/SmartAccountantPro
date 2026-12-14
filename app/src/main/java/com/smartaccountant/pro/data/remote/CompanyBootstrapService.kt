@@ -490,9 +490,21 @@ class CompanyBootstrapService(
             .filter { !it.isDeleted }
             .forEach { db.voucherDao().upsertVoucher(it.copy(syncStatus = SyncStatus.SYNCED, conflictJson = null)) }
 
+        val cloudMediaStorage = com.smartaccountant.pro.data.remote.CloudMediaStorage(firestore.context)
         firestore.fetchCollection(cid, "products", ProductEntity::class.java)
             .filter { !it.isDeleted }
-            .forEach { db.inventoryDao().upsertProduct(it.copy(syncStatus = SyncStatus.SYNCED)) }
+            .forEach { r ->
+                var finalProduct = r
+                if (!r.imageData.isNullOrBlank()) {
+                    val fileName = "IMG_B64_${r.imageData.hashCode()}_${r.lastModifiedAt.hashCode()}.jpg"
+                    val savedFile = cloudMediaStorage.decodeBase64ToFile(r.imageData!!, fileName)
+                    if (savedFile != null) {
+                        finalProduct = r.copy(imageUrl = savedFile.absolutePath)
+                        finalProduct.imageData = null
+                    }
+                }
+                db.inventoryDao().upsertProduct(finalProduct.copy(syncStatus = SyncStatus.SYNCED))
+            }
 
         firestore.fetchCollection(cid, "stock_movements", StockMovementEntity::class.java)
             .forEach { db.inventoryDao().upsertStockMovement(it.copy(syncStatus = SyncStatus.SYNCED)) }

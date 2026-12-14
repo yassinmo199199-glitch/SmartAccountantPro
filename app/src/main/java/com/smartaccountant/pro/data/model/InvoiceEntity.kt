@@ -41,4 +41,11 @@ data class InvoiceEntity(
     val syncStatus: SyncStatus = SyncStatus.PENDING_CREATE,
     val conflictJson: String? = null,
     val isDeleted: Boolean = false
-)
+) {
+    @androidx.room.Ignore
+    var imageData: String? = null
+    @androidx.room.Ignore
+    var imageStoragePath: String? = null
+    @androidx.room.Ignore
+    var lastModifiedAt: String? = null
+}

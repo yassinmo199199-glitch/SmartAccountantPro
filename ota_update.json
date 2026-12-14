@@ -1,7 +1,7 @@
 {
-  "versionCode": 28,
-  "versionName": "3.9.0",
-  "apkUrl": "https://github.com/yassinmo199199-glitch/SmartAccountantPro/releases/download/v3.9.0/app-debug.apk",
-  "releaseNotes": "تحديث رئيسي v3.9.0 يتضمن المعالجة النهائية لنظام الدخول المباشر بالإيميل وتفعيل الاسترجاع الذكي للشركات بدون كود الشركة، مع إطلاق إشعارات الدفع المباشرة FCM.",
+  "versionCode": 29,
+  "versionName": "4.0.0",
+  "apkUrl": "https://github.com/yassinmo199199-glitch/SmartAccountantPro/releases/download/v4.0.0/app-debug.apk",
+  "releaseNotes": "تحديث رئيسي وجوهري v4.0.0 🚀: تفعيل نظام المزامنة الفائقة للصور بتقنية Base64 (Offline-First)، مما يتيح مزامنة صور الأصناف والفواتير بوزن ريشة وبدون روابط خارجية لتعمل بكفاءة عالية في كل الدول حتى مع حظر السيرفرات أو غياب الـ VPN.",
   "mandatory": false
 }

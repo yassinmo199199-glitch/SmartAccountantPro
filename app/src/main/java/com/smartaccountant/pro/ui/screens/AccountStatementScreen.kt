@@ -32,6 +32,7 @@ import com.smartaccountant.pro.core.utils.DateUtils
 import com.smartaccountant.pro.data.model.AccountEntity
 import com.smartaccountant.pro.data.model.InvoiceType
 import com.smartaccountant.pro.data.model.PaymentMethod
+import com.smartaccountant.pro.domain.repository.AutomaticVoucherIds
 import com.smartaccountant.pro.services.MessagingShareService
 import com.smartaccountant.pro.services.StatementRow
 import com.smartaccountant.pro.ui.components.PermissionGuard
@@ -196,8 +197,23 @@ fun AccountStatementContent(
             val invoices = mainViewModel.container.db.invoiceDao().getAllAccountInvoices(companyId, acc.id)
                 .filter { it.isPosted && !it.isDeleted }
 
-            val autoReceiptIds = invoices.filter { it.paymentMethod == PaymentMethod.CASH }
-                .map { "invpay-${it.id}" }.toSet()
+            // سندات الدفع المرتبطة بالفواتير (التلقائية auto-cash-* ودفعات invpay-*)
+            // يمثّلها عمودا الدائن/المدين في سطر الفاتورة نفسه عبر paidAmount،
+            // فإظهارها كسطور سندات منفصلة يضاعف المدفوع ويُفسد الرصيد.
+            val autoVoucherIds = invoices.flatMap { inv ->
+                buildList {
+                    if ((inv.type == InvoiceType.SALE || inv.type == InvoiceType.FREE_SALE) &&
+                        inv.paymentMethod == PaymentMethod.CASH
+                    ) add(AutomaticVoucherIds.cashSaleReceipt(inv.id))
+                    if (inv.type == InvoiceType.SALE_RETURN && inv.paymentMethod == PaymentMethod.CASH) {
+                        add(AutomaticVoucherIds.cashReturnPayment(inv.id))
+                    }
+                }
+            }.toSet()
+            val isInvoicePaymentVoucher: (String) -> Boolean = { voucherId ->
+                voucherId in autoVoucherIds ||
+                    invoices.any { voucherId == "invpay-${it.id}" || voucherId.startsWith("invpay-${it.id}-") }
+            }
 
             val processedVoucherIds = mutableSetOf<String>()
 
@@ -207,7 +223,7 @@ fun AccountStatementContent(
             val rows = mutableListOf<StatementRowUiModel>()
 
             for (line in voucherLines) {
-                if (line.voucher.id in autoReceiptIds) continue
+                if (isInvoicePaymentVoucher(line.voucher.id)) continue
                 processedVoucherIds.add(line.voucher.id)
 
                 val isBeforeFromDate = fromDateMillis != null && line.voucher.dateMillis < fromDateMillis!!
@@ -245,7 +261,7 @@ fun AccountStatementContent(
             }
 
             for (v in directVouchers) {
-                if (v.id in processedVoucherIds || v.id in autoReceiptIds) continue
+                if (v.id in processedVoucherIds || isInvoicePaymentVoucher(v.id)) continue
                 processedVoucherIds.add(v.id)
 
                 var vDebit = 0.0

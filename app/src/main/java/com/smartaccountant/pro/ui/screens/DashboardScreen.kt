@@ -10,8 +10,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -155,25 +157,24 @@ fun DashboardScreen(
         CategoryTile("التقارير", Icons.Default.BarChart, Color(0xFF37474F), todayReceipts, Screen.Reports.route)
     )
 
+    val canManageRecurring = PermissionManager.permissionsOf(user).canManageRecurring
     val quickRows = listOf(
         listOf(
             QuickAction("سند جديد", Icons.AutoMirrored.Filled.ReceiptLong, Color(0xFF10B981), Screen.VoucherEntry.createRoute(VoucherType.RECEIPT.name)),
             QuickAction("حوالة جديدة", Icons.Default.SwapHoriz, Color(0xFF2563EB), Screen.Remittances.route),
-            QuickAction("كشف حساب", Icons.Default.AccountBalance, Color(0xFF8B5CF6), Screen.Accounts.route)
+            QuickAction("فاتورة جديدة", Icons.Default.ShoppingCart, Color(0xFFEF4444), Screen.InvoiceEditor.createRoute(InvoiceType.SALE.name))
         ),
-        listOf(
+        listOfNotNull(
             QuickAction("قيد بسيط", Icons.Default.EditNote, Color(0xFFF59E0B), Screen.VoucherEntry.createRoute(VoucherType.SIMPLE_JOURNAL.name)),
-            QuickAction("الحركة اليومية", Icons.Default.CalendarToday, Color(0xFF06B6D4), Screen.Reports.route),
-            QuickAction("صناديق النقدية", Icons.Default.AccountBalanceWallet, Color(0xFFD97706), Screen.CashBoxesAndCurrencies.route)
+            QuickAction("نقطة البيع", Icons.Default.PointOfSale, Color(0xFFEC4899), Screen.Pos.route),
+            if (canManageRecurring) QuickAction("المعاملات المتكررة", Icons.Default.EventRepeat, Color(0xFFD97706), Screen.RecurringTransactions.route) else null
         ),
         listOf(
-            QuickAction("فاتورة جديدة", Icons.Default.PointOfSale, Color(0xFFEF4444), Screen.InvoiceEditor.createRoute(InvoiceType.SALE.name)),
-            QuickAction("صرف عملات", Icons.Default.CurrencyExchange, Color(0xFF0284C7), Screen.CashBoxesAndCurrencies.route),
-            QuickAction("البحث الشامل", Icons.Default.ManageSearch, Color(0xFF4B5563), Screen.GlobalSearch.route)
+            QuickAction("الحسابات والعملاء", Icons.Default.AccountBalance, Color(0xFF8B5CF6), Screen.Accounts.route),
+            QuickAction("الصناديق والعملات", Icons.Default.AccountBalanceWallet, Color(0xFFD97706), Screen.CashBoxesAndCurrencies.route),
+            QuickAction("التقارير المالية", Icons.Default.BarChart, Color(0xFF06B6D4), Screen.Reports.route)
         )
-    ) + if (PermissionManager.permissionsOf(user).canManageRecurring) {
-        listOf(listOf(QuickAction("المعاملات المتكررة", Icons.Default.EventRepeat, Color(0xFFD97706), Screen.RecurringTransactions.route)))
-    } else emptyList()
+    )
 
     Scaffold(
         topBar = {
@@ -190,7 +191,7 @@ fun DashboardScreen(
                 },
                 actions = {
                     SyncBadge(syncState)
-                    IconButton(onClick = { navController.navigate(Screen.GlobalSearch.route) }) {
+                    IconButton(onClick = { navController.navigate(Screen.GlobalSearch.route) { launchSingleTop = true } }) {
                         Icon(Icons.Default.Search, contentDescription = "بحث شامل", tint = Color.White)
                     }
                     IconButton(onClick = { showCalculator = true }) {
@@ -222,7 +223,7 @@ fun DashboardScreen(
                     try {
                         // مزامنة سحابية فعلية: دفع المعلّق + سحب الجديد من الأجهزة الأخرى
                         if (companyId.isNotBlank()) {
-                            mainViewModel.container.syncEngine.syncPendingNow(companyId)
+                            mainViewModel.container.syncEngine.syncPendingNow(companyId, force = true)
                         }
                         accountsFlow.first()
                         productsFlow.first()
@@ -320,6 +321,7 @@ fun DashboardScreen(
                     onVoucherClick = { navController.navigate(Screen.VoucherDetails.createRoute(it)) },
                     onInvoiceClick = { navController.navigate(Screen.InvoiceDetails.createRoute(it)) }
                 )
+                Spacer(Modifier.height(88.dp))
             } else {
                 // ===== تبويب التصنيفات: شبكة البطاقات فقط =====
                 Text(
@@ -341,6 +343,7 @@ fun DashboardScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(88.dp))
             }
         }
     }
@@ -724,7 +727,7 @@ private fun CashFlowCard(vouchers: List<com.smartaccountant.pro.data.model.Vouch
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.ShowChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "التدفق النقدي — آخر 7 أيام",

@@ -30,7 +30,7 @@ import com.smartaccountant.pro.data.model.*
         VoucherLineEntity::class,
         CostCenterEntity::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -188,6 +188,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE products ADD COLUMN imageUrl TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // مخططا v5 وv6 متطابقان تماماً (موثق بمقارنة ملفي المخطط) — ترقية رقم فقط
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vouchers ADD COLUMN isReconciled INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -199,12 +217,13 @@ abstract class AppDatabase : RoomDatabase() {
                     .addMigrations(MIGRATION_2_3)
                     .addMigrations(MIGRATION_3_4)
                     .addMigrations(MIGRATION_4_5)
+                    .addMigrations(MIGRATION_5_6)
                     .addMigrations(MIGRATION_6_7)
                     .addMigrations(MIGRATION_7_8)
                     .addMigrations(MIGRATION_8_9)
-                    // مخطط multi-tenant تغيّر جذرياً (companyId في كل الجداول + companies/users)
-                    // بدون migration كامل — عند عدم التطابق نمسح القاعدة المحلية وتُعاد مزامنتها من السحابة
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_9_10)
+                    .addMigrations(MIGRATION_10_11)
+                    // بدون fallback تدميري: سلسلة الترحيلات 1..11 مكتملة، وأي مسار ناقص يوقف التطبيق بدل مسح البيانات بصمت
                     .build()
                     .also { INSTANCE = it }
             }

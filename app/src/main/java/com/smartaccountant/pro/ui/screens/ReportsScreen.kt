@@ -101,11 +101,12 @@ fun ReportsScreen(mainViewModel: MainViewModel, navController: androidx.navigati
     var financialReportError by remember { mutableStateOf<String?>(null) }
     val permissions = PermissionManager.permissionsOf(user)
     val canViewFinancialReports = permissions.canViewFinancialReports
+    val canViewStatements = permissions.canViewStatements
     val canViewProfitability = permissions.canViewProfitability
     var trialBalanceReport by remember { mutableStateOf<TrialBalanceReport?>(null) }
     val visibleTabs = buildList {
+        if (canViewStatements) add(0 to "كشف الحساب والتفاصيل")
         if (canViewFinancialReports) {
-            add(0 to "كشف الحساب والتفاصيل")
             add(1 to "ميزان المراجعة (6 أعمدة)")
             add(2 to "السندات والقيود")
             add(3 to "الفواتير والمبيعات")
@@ -117,8 +118,10 @@ fun ReportsScreen(mainViewModel: MainViewModel, navController: androidx.navigati
         if (canViewProfitability) add(8 to "ربحية الأصناف")
     }
 
-    LaunchedEffect(user?.id, canViewFinancialReports, canViewProfitability) {
-        if (!canViewFinancialReports && canViewProfitability) selectedTab = 8
+    LaunchedEffect(user?.id, canViewStatements, canViewFinancialReports, canViewProfitability) {
+        if (visibleTabs.none { it.first == selectedTab }) {
+            selectedTab = visibleTabs.firstOrNull()?.first ?: 0
+        }
     }
 
     LaunchedEffect(
