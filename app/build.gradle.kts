@@ -29,8 +29,8 @@ android {
         applicationId = "com.smartaccountant.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 55
-        versionName = "4.0.26"
+        versionCode = 56
+        versionName = "4.0.27"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

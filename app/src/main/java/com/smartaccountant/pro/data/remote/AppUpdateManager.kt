@@ -158,7 +158,7 @@ class AppUpdateManager(
                     val url = java.net.URL(currentUrl)
                     conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                         connectTimeout = 15000
-                        readTimeout = 30000
+                        readTimeout = 60000
                         instanceFollowRedirects = false
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
                         setRequestProperty("Accept", "*/*")
@@ -206,6 +206,11 @@ class AppUpdateManager(
                 outputStream.close()
                 inputStream.close()
                 finalConn.disconnect()
+
+                if (totalLength > 0 && totalRead < totalLength) {
+                    tempFile.delete()
+                    return@withContext Pair(null, "اكتمل التنزيل جزئياً فقط — أعد المحاولة")
+                }
 
                 if (tempFile.exists() && tempFile.length() > 500000L) {
                     if (destinationFile.exists()) destinationFile.delete()
@@ -287,6 +292,13 @@ class AppUpdateManager(
 
         fun clearPendingDownload(context: Context) {
             prefs(context).edit().clear().apply()
+        }
+
+        fun cancelUpdateNotification(context: Context) {
+            try {
+                NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {
+            }
         }
 
         private fun savePendingDownload(context: Context, downloadId: Long, fileName: String, versionName: String) {

@@ -743,7 +743,35 @@ class SyncEngine(
         )
     }
 
+    /**
+     * مسح آمن لشواهد حذف الأصناف التي لم تصل السحابة أصلاً (أجيال استيراد محذوفة):
+     * دفع شاهد حذف لصنف غير موجود سحابياً يستهلك كتابة مجانية واحدة دون أي فائدة،
+     * وبعشرات الآلاف منها تتعطل مزامنة الكتالوج الحالي كلياً خلف الحصة اليومية.
+     * نتحقق أولاً من قائمة السحابة: ما هو موجود سحابياً نشطاً يُحفَظ شاهد حذفه للدفع،
+     * وما غاب عنها (أو حُذف سحابياً فعلاً) يُحذف محلياً نهائياً. يعمل مرة واحدة لكل حجم شواهد.
+     */
+    private suspend fun purgeNeverSyncedTombstones(companyId: String) {
+        try {
+            val tombstones = db.inventoryDao().getPendingProducts(companyId)
+                .filter { it.isDeleted && it.syncStatus == SyncStatus.PENDING_DELETE }
+            if (tombstones.size <= 500) return
+            val prefs = context.getSharedPreferences("sync_purge_prefs", Context.MODE_PRIVATE)
+            if (prefs.getInt("last_tombstone_count", -1) == tombstones.size) return
+            if (!remote.isFirebaseConfigured()) return
+            val cloudProducts = remote.fetchCollection(companyId, "products", ProductEntity::class.java)
+            if (cloudProducts.isEmpty()) return
+            val cloudActiveIds = cloudProducts.filter { !it.isDeleted }.map { it.id }.toSet()
+            val purgeIds = tombstones.filter { it.id !in cloudActiveIds }.map { it.id }
+            db.inventoryDao().hardDeletePendingMovementsOfDeletedProducts()
+            purgeIds.chunked(500).forEach { db.inventoryDao().hardDeleteProductsByIds(it) }
+            if (purgeIds.isNotEmpty()) db.inventoryDao().hardDeleteOrphanPendingMovements()
+            prefs.edit().putInt("last_tombstone_count", tombstones.size - purgeIds.size).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     private suspend fun syncPendingNowLocked(companyId: String): Boolean {
+        purgeNeverSyncedTombstones(companyId)
         val pendingUsers = db.userSyncDao().getPendingUsers(companyId)
         val pendingCurrencies = db.financeDao().getPendingCurrencies(companyId)
         val pendingBoxes = db.financeDao().getPendingCashBoxes(companyId)
@@ -752,6 +780,7 @@ class SyncEngine(
         val pendingAccounts = db.accountDao().getPendingAccounts(companyId)
         val pendingVouchers = db.voucherDao().getPendingVouchers(companyId)
         val pendingProducts = db.inventoryDao().getPendingProducts(companyId)
+        val activeProductIds = pendingProducts.filter { !it.isDeleted }.map { it.id }.toSet()
         val pendingMovements = db.inventoryDao().getPendingStockMovements(companyId)
         val pendingInvoices = db.invoiceDao().getPendingInvoices(companyId)
         val pendingInvoiceItems = db.invoiceDao().getPendingInvoiceItems(companyId)
@@ -853,7 +882,10 @@ class SyncEngine(
                     db.voucherDao().upsertVoucher(voucherToSync.copy(syncStatus = SyncStatus.SYNCED))
                 } else pushFailed = true
             }
-            val productsToSync = pendingProducts.filter { it.syncStatus != SyncStatus.CONFLICT }.map { p ->
+            // الأصناف النشطة أولاً دائماً: شواهد الحذف (أجيال مستوردة محذوفة) لا يجوز أن تأكل
+            // حصة الكتابة اليومية قبل إضافات الكتالوج الحالي فتحرمها من الوصول للسحابة كل يوم.
+            val productsToSync = pendingProducts.filter { it.syncStatus != SyncStatus.CONFLICT }
+                .sortedBy { it.isDeleted }.map { p ->
                 var productToSync = p.copy(syncStatus = SyncStatus.SYNCED)
                 if (p.imageUrl.isNotBlank() && !p.imageUrl.startsWith("http")) {
                     val file = File(p.imageUrl)
@@ -880,7 +912,9 @@ class SyncEngine(
                 if (syncedProductIds.size < productsToSync.size) pushFailed = true
             }
             if (pendingMovements.isNotEmpty()) {
-                val syncedMovementItems = pendingMovements.map { it.copy(syncStatus = SyncStatus.SYNCED) }
+                val syncedMovementItems = pendingMovements
+                    .sortedBy { it.productId !in activeProductIds }
+                    .map { it.copy(syncStatus = SyncStatus.SYNCED) }
                 val movementsById = syncedMovementItems.associateBy { it.id }
                 val syncedMovementIds = remote.pushDocumentsBatch(
                     companyId, "stock_movements", syncedMovementItems.map { it.id to it as Any }

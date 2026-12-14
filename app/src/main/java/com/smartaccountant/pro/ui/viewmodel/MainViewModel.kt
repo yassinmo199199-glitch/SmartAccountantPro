@@ -13,6 +13,8 @@ import com.smartaccountant.pro.data.remote.AppUpdateManager
 import com.smartaccountant.pro.data.remote.AppUpdateState
 import com.smartaccountant.pro.data.remote.AppUpdateStatus
 import com.smartaccountant.pro.ui.components.UiErrorMessages
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.delay
@@ -51,6 +53,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val _appUpdate = MutableStateFlow(AppUpdateState())
     val appUpdate: StateFlow<AppUpdateState> = _appUpdate.asStateFlow()
+
+    private var otaWatchJob: Job? = null
 
     private var pendingLoginEmail: String = ""
     private var pendingLoginPin: String = ""
@@ -277,13 +281,35 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun isNewerVersion(candidate: String, current: String): Boolean {
+        val c = candidate.removePrefix("v").trim().split(".").mapNotNull { it.toIntOrNull() }
+        val cur = current.removePrefix("v").trim().split(".").mapNotNull { it.toIntOrNull() }
+        if (c.isEmpty() || cur.isEmpty()) return candidate != current
+        for (i in 0 until maxOf(c.size, cur.size)) {
+            val a = c.getOrElse(i) { 0 }
+            val b = cur.getOrElse(i) { 0 }
+            if (a != b) return a > b
+        }
+        return false
+    }
+
     fun checkForAppUpdate(manualCheck: Boolean = false) {
         viewModelScope.launch {
             if (manualCheck) {
                 showMessage("جاري البحث عن تحديثات جديدة...")
             }
             val pendingId = AppUpdateManager.pendingDownloadId(container.appContext)
-            if (pendingId != -1L) {
+            // تنزيل مباشر مكتمل سابقاً (معرّف وهمي 99999): الملف المحلي هو الحكم، لا DownloadManager
+            if (pendingId == 99999L) {
+                val readyFile = AppUpdateManager.downloadedFile(container.appContext, pendingId)
+                val pendingVer = AppUpdateManager.pendingVersionName(container.appContext)
+                if (readyFile != null && readyFile.length() > 0 && isNewerVersion(pendingVer, com.smartaccountant.pro.BuildConfig.VERSION_NAME)) {
+                    _appUpdate.value = AppUpdateState(AppUpdateStatus.READY, AppUpdateInfo(versionName = pendingVer), "التحديث جاهز للتثبيت")
+                    return@launch
+                }
+                AppUpdateManager.clearPendingDownload(container.appContext)
+            }
+            if (pendingId != -1L && pendingId != 99999L) {
                 when (AppUpdateManager.downloadStatus(container.appContext, pendingId)) {
                     DownloadManager.STATUS_SUCCESSFUL -> {
                         val versionName = AppUpdateManager.pendingVersionName(container.appContext)
@@ -322,6 +348,57 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         val info = _appUpdate.value.info ?: return
         _appUpdate.value = AppUpdateState(AppUpdateStatus.DOWNLOADING, info, "جاري تنزيل التحديث في الخلفية...")
         com.smartaccountant.pro.data.remote.OtaDownloadWorker.enqueueDownload(container.appContext, info)
+        // مراقبة نتيجة الـWorker داخل الجلسة نفسها: بدونها تبقى الواجهة عالقة على «جارٍ التنزيل»
+        // حتى بعد اكتمال الملف فعلياً، ولا يظهر زر التثبيت إلا بإعادة فتح التطبيق.
+        otaWatchJob?.cancel()
+        otaWatchJob = viewModelScope.launch {
+            try {
+                WorkManager.getInstance(container.appContext)
+                    .getWorkInfosForUniqueWorkFlow(com.smartaccountant.pro.data.remote.OtaDownloadWorker.WORK_NAME)
+                    .collect { infos ->
+                        val wi = infos.firstOrNull() ?: return@collect
+                        when (wi.state) {
+                            WorkInfo.State.SUCCEEDED -> {
+                                val pendingId = AppUpdateManager.pendingDownloadId(container.appContext)
+                                val file = AppUpdateManager.downloadedFile(container.appContext, pendingId)
+                                    ?: java.io.File(
+                                        container.appContext.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                                            ?: container.appContext.cacheDir,
+                                        "smart-accountant-${info.versionCode}.apk"
+                                    ).takeIf { it.exists() && it.length() > 0 }
+                                _appUpdate.value = if (file != null) {
+                                    AppUpdateState(AppUpdateStatus.READY, info, "التحديث جاهز للتثبيت")
+                                } else {
+                                    AppUpdateState(AppUpdateStatus.ERROR, info, "اكتمل التنزيل لكن ملف التحديث غير موجود")
+                                }
+                                otaWatchJob?.cancel()
+                            }
+                            WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> {
+                                AppUpdateManager.cancelUpdateNotification(container.appContext)
+                                AppUpdateManager.clearPendingDownload(container.appContext)
+                                _appUpdate.value = AppUpdateState(
+                                    AppUpdateStatus.ERROR, info,
+                                    "فشل تنزيل التحديث — تحقق من الاتصال وحاول مجدداً"
+                                )
+                                otaWatchJob?.cancel()
+                            }
+                            else -> {
+                                val p = wi.progress.getInt("progress", -1)
+                                if (p in 0..100) {
+                                    _appUpdate.value = AppUpdateState(
+                                        AppUpdateStatus.DOWNLOADING, info,
+                                        "جاري تنزيل التحديث في الخلفية... ($p%)"
+                                    )
+                                }
+                            }
+                        }
+                    }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // أي فشل في المراقبة لا يوقف التنزيل الخلفي؛ تُستكمل الحالة عند إعادة الفحص
+            }
+        }
     }
 
     fun installAppUpdate() {

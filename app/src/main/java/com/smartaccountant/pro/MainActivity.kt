@@ -29,6 +29,7 @@ class MainActivity : FragmentActivity() {
     private val pendingVoucherId = mutableStateOf<String?>(null)
     private val openInvoiceListFromNotification = mutableStateOf(false)
     private val openAuditLogFromNotification = mutableStateOf(false)
+    private val pendingUpdateCheck = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +56,14 @@ class MainActivity : FragmentActivity() {
                     val voucherId = pendingVoucherId.value
                     val openInvoices = openInvoiceListFromNotification.value
                     val openAuditLog = openAuditLogFromNotification.value
+                    val updateCheck = pendingUpdateCheck.value
+
+                    LaunchedEffect(updateCheck) {
+                        if (updateCheck) {
+                            mainViewModel.checkForAppUpdate()
+                            pendingUpdateCheck.value = false
+                        }
+                    }
                     val snackbarHostState = remember { SnackbarHostState() }
 
                     LaunchedEffect(session.snackbarMessage) {
@@ -99,6 +108,11 @@ class MainActivity : FragmentActivity() {
 
     private fun handleNotificationIntent(intent: android.content.Intent?) {
         if (intent == null) return
+        if (intent.hasExtra("install_update") || intent.hasExtra("check_update")) {
+            pendingUpdateCheck.value = true
+            intent.removeExtra("install_update")
+            intent.removeExtra("check_update")
+        }
         when (intent.getStringExtra(EXTRA_NOTIFICATION_DESTINATION)) {
             DESTINATION_VOUCHER -> {
                 pendingVoucherId.value = intent.getStringExtra(EXTRA_NOTIFICATION_DOCUMENT_ID)

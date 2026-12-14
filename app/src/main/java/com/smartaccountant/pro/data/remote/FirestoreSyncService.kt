@@ -116,7 +116,7 @@ class FirestoreSyncService(
         val db = firestoreOrNull() ?: return emptySet()
         val coll = db.collection("companies").document(cid).collection(collection)
         val succeeded = mutableSetOf<String>()
-        items.chunked(100).forEach { chunk ->
+        items.chunked(50).forEach { chunk ->
             if (!currentCoroutineContext().isActive) return@forEach
             var batchOk = false
             var batchTimedOut = false
@@ -128,11 +128,17 @@ class FirestoreSyncService(
                     val map: Map<String, Any?> = gson.fromJson(json, mapType)
                     batch.set(coll.document(docId), map, SetOptions.merge())
                 }
-                val committed = withTimeoutOrNull(20_000L) { batch.commit().await() }
+                val committed = withTimeoutOrNull(45_000L) { batch.commit().await() }
                 if (committed != null) batchOk = true else batchTimedOut = true
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val msg = e.message ?: ""
+                if (msg.contains("RESOURCE_EXHAUSTED") || msg.contains("Quota exceeded")) {
+                    // الحصة اليومية مستنفدة: توقف فوراً بدل طحن مئات المحاولات الفاشلة
+                    Log.w(TAG, "batch $collection quota exceeded; aborting batch push")
+                    return succeeded
+                }
                 Log.e(TAG, "batch $collection failed: ${e.message}", e)
             }
             if (batchOk) {

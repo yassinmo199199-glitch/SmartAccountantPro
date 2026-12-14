@@ -297,6 +297,15 @@ interface InventoryDao {
 
     @Query("SELECT * FROM stock_movements WHERE companyId = :companyId AND syncStatus != 'SYNCED'")
     suspend fun getPendingStockMovements(companyId: String): List<StockMovementEntity>
+
+    @Query("DELETE FROM products WHERE id IN (:ids)")
+    suspend fun hardDeleteProductsByIds(ids: List<String>)
+
+    @Query("DELETE FROM stock_movements WHERE syncStatus != 'SYNCED' AND productId IN (SELECT id FROM products WHERE isDeleted = 1)")
+    suspend fun hardDeletePendingMovementsOfDeletedProducts()
+
+    @Query("DELETE FROM stock_movements WHERE syncStatus != 'SYNCED' AND productId NOT IN (SELECT id FROM products)")
+    suspend fun hardDeleteOrphanPendingMovements()
 }
 
 @Dao

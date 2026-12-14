@@ -27,6 +27,7 @@ class OtaDownloadWorker(
         val app = applicationContext as? SmartAccountantApp ?: return Result.failure()
 
         val (file, _) = app.container.appUpdateManager.downloadFileDirectly(info) { progress ->
+            setProgressAsync(workDataOf("progress" to progress))
             updateNotificationProgress(versionName, progress)
         }
 
@@ -34,6 +35,8 @@ class OtaDownloadWorker(
             AppUpdateManager.notifyUpdateReady(applicationContext)
             Result.success()
         } else {
+            // إزالة إشعار التقدم العالق حتى لا يبقى «جارٍ التنزيل» ظاهراً للأبد
+            AppUpdateManager.cancelUpdateNotification(applicationContext)
             Result.failure()
         }
     }
@@ -60,7 +63,7 @@ class OtaDownloadWorker(
     }
 
     companion object {
-        private const val WORK_NAME = "OtaDownloadForegroundWork"
+        const val WORK_NAME = "OtaDownloadForegroundWork"
 
         fun enqueueDownload(context: Context, info: AppUpdateInfo) {
             val data = workDataOf(
